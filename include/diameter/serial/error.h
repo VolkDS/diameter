@@ -63,6 +63,17 @@ public:
     }
 };
 
+class InvalidAvpFlags : public Exception
+{
+public:
+    InvalidAvpFlags() noexcept = default;
+
+    const char* what() const noexcept override
+    {
+        return "Invalid avp flags";
+    }
+};
+
 class InvalidAvpValueCast : public Exception
 {
 public:

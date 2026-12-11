@@ -910,7 +910,7 @@ BOOST_AUTO_TEST_CASE(encode_rejects_vendor_id_without_vendor_flag)
         message::avp::OctetString{}};
     std::vector<uint8_t> data(12);
     BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), value),
-        serial::InvalidAvpVendorId);
+        serial::InvalidAvpFlags);
 }
 
 BOOST_AUTO_TEST_CASE(encode_rejects_zero_vendor_id)
@@ -979,7 +979,7 @@ BOOST_AUTO_TEST_CASE(encode_rejects_avp_length_that_does_not_fit_24_bits)
     const auto value = message::avp::AVP{1, message::avp::Flags{}, std::nullopt,
         message::avp::OctetString(std::vector<uint8_t>(0x01000000U - 8U, 0x42))};
     std::vector<uint8_t> data(0x01000000U);
-    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), value), std::exception);
+    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), value), serial::InvalidAvpLength);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

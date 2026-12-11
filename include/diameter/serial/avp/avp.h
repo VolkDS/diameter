@@ -86,17 +86,24 @@ OutputIt put(OutputIt possition, OutputIt last, const T& value)
 {
     auto pos = put(possition, last, value.code);
     pos = put(pos, last, value.flags);
+
+    if (value.length() > 0x00111111) {
+        throw diameter::serial::InvalidAvpLength("Invalid avp length: 24 bit overflow");
+    }
     pos = put(pos, last, value.length(), 3);
 
     if (value.flags[diameter::message::avp::Flag::VendorSpecific]) {
-        if (!value.vendor_id.has_value()) {
+        if (!value.vendor_id.has_value() || value.vendor_id.value() == 0) {
             throw diameter::serial::InvalidAvpVendorId();
         }
         pos = put(pos, last, value.vendor_id.value());
     }
+    else if (value.vendor_id.has_value()) {
+        throw diameter::serial::InvalidAvpFlags();
+    }
 
     pos = put(pos, last, value.value);
-    pos = skipbytes(pos, last, value.padding());
+    pos = fillbytes(pos, last, value.padding());
     return pos;
 }
 
@@ -129,7 +136,7 @@ T get(InputIt& possition, InputIt last)
         // as managed by IANA. Since the absence of the Vendor-ID field implies that
         // the AVP in question is not vendor specific, implementations MUST NOT use
         // the value of zero (0) for the Vendor-ID field.
-        if (value.vendor_id == 0) {
+        if (value.vendor_id.value() == 0) {
             throw diameter::serial::InvalidAvpVendorId();
         }
     }
