@@ -1,8 +1,12 @@
 #include <boost/test/unit_test.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -22,7 +26,6 @@ BOOST_AUTO_TEST_CASE(constructor_from_unix)
     auto time_ex3 = message::avp::Time(string_to_time("1999-12-31 00:00:00"));
     auto time_ex4 = message::avp::Time(string_to_time("2036-02-08 00:00:00"));
     auto time_ex5 = message::avp::Time(string_to_time("2262-04-11 23:47:16"));
-    //auto time_ex6 = message::avp::Time(string_to_time("2262-04-11 23:47:17")); // std::time_t overflow
 
     auto time1 = message::avp::Time(string_to_time("2036-02-07 06:28:14"));
     auto time2 = message::avp::Time(string_to_time("2036-02-07 06:28:15"));
@@ -155,6 +158,81 @@ BOOST_AUTO_TEST_CASE(pre_unix_epoch_time_can_be_represented)
         BOOST_CHECK_EQUAL(decoded, -1);
     };
     BOOST_CHECK_NO_THROW(check_to_unix());
+}
+
+BOOST_AUTO_TEST_CASE(explicit_era_zero_represents_ntp_epoch)
+{
+    using Seconds = std::chrono::seconds;
+    const std::chrono::system_clock::time_point epoch{Seconds{-2'208'988'800LL}};
+    const auto encoded = message::avp::Time(epoch);
+    BOOST_CHECK_EQUAL(encoded->value(), 0);
+    BOOST_CHECK_EQUAL(encoded->era(), 0);
+
+    const auto decoded = message::avp::Time(uint32_t{0}, uint32_t{0});
+    BOOST_CHECK(decoded->to_unix() == epoch);
+}
+
+BOOST_AUTO_TEST_CASE(unix_dates_before_ntp_era_zero_are_rejected)
+{
+    using Seconds = std::chrono::seconds;
+    const std::chrono::system_clock::time_point before_epoch{Seconds{-2'208'988'801LL}};
+    BOOST_CHECK_THROW(static_cast<void>(message::avp::Time{before_epoch}), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(positive_subsecond_timestamp_is_floored)
+{
+    using namespace std::chrono;
+    const system_clock::time_point instant{nanoseconds{1'999'999'999LL}};
+    const auto time = message::avp::Time(instant);
+    BOOST_CHECK_EQUAL(time->value(), 2'208'988'801U);
+    BOOST_CHECK_EQUAL(time->era(), 0);
+    BOOST_CHECK(time->to_unix() == system_clock::time_point{seconds{1}});
+}
+
+BOOST_AUTO_TEST_CASE(negative_subsecond_timestamps_are_floored)
+{
+    using namespace std::chrono;
+    const int64_t ticks[]{-1, -1'000'000'001LL};
+    const int64_t expected_seconds[]{-1, -2};
+    for (std::size_t i = 0; i < 2; ++i) {
+        BOOST_TEST_CONTEXT("nanoseconds=" << ticks[i]) {
+            const auto time = message::avp::Time(system_clock::time_point{nanoseconds{ticks[i]}});
+            BOOST_CHECK_EQUAL(time->value(),
+                static_cast<uint32_t>(2'208'988'800LL + expected_seconds[i]));
+            BOOST_CHECK_EQUAL(time->era(), 0);
+            BOOST_CHECK(time->to_unix() == system_clock::time_point{seconds{expected_seconds[i]}});
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(last_representable_whole_second_round_trips)
+{
+    using namespace std::chrono;
+    const auto maximum = system_clock::time_point::max();
+    const auto time = message::avp::Time(maximum);
+    const auto decoded = time->to_unix();
+    BOOST_CHECK(decoded == floor<seconds>(maximum));
+    BOOST_CHECK(decoded <= maximum);
+}
+
+BOOST_AUTO_TEST_CASE(ntp_second_beyond_system_clock_maximum_is_rejected)
+{
+    using namespace std::chrono;
+    const auto maximum_seconds
+        = floor<seconds>(system_clock::duration::max()).count();
+    const uint64_t ntp = static_cast<uint64_t>(maximum_seconds) + 2'208'988'800ULL + 1;
+
+    // Construct NTP directly to avoid overflowing system_clock in the test itself.
+    const auto time = message::avp::Time(static_cast<uint32_t>(ntp),
+        static_cast<uint32_t>(ntp >> 32));
+    BOOST_CHECK_THROW(time->to_unix(), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(largest_ntp_era_and_seconds_are_rejected_before_clock_conversion)
+{
+    const auto time = message::avp::Time(std::numeric_limits<uint32_t>::max(),
+        std::numeric_limits<uint32_t>::max());
+    BOOST_CHECK_THROW(time->to_unix(), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

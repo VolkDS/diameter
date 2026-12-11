@@ -2,8 +2,9 @@
 #define DIAMETER_MESSAGE_AVP_VALUE_TIME_H
 
 #include <chrono>
-#include <iostream>
-#include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
 
 namespace diameter::message::avp::value {
 
@@ -44,28 +45,43 @@ public:
 
     TimeBase(unix_t timepoint)
     {
-        std::time_t ts = std::chrono::system_clock::to_time_t(timepoint);
-        uint64_t ts64u = static_cast<uint64_t>(ts);
-        if (ts64u & 0x8000'0000'0000'0000) {
-            // 2262-04-11 23:47:17
-            throw std::runtime_error("avp::Time: overflow unixstamp");
+        using Seconds = std::chrono::seconds;
+        const int64_t unix_seconds
+            = std::chrono::floor<Seconds>(timepoint.time_since_epoch()).count();
+        if (unix_seconds < -m_diff_ntp_to_unix) {
+            throw std::runtime_error("avp::Time: date before NTP era zero");
         }
-        uint64_t ntp = ts64u + m_diff_ntp_to_unix;
 
+        const auto offset = static_cast<uint64_t>(m_diff_ntp_to_unix);
+        // Apply the epoch offset before converting negative Unix timestamps to unsigned.
+        const uint64_t ntp = unix_seconds >= 0
+            ? static_cast<uint64_t>(unix_seconds) + offset
+            : static_cast<uint64_t>(unix_seconds + m_diff_ntp_to_unix);
         m_era = static_cast<uint32_t>(ntp >> 32);
-        m_timepoint = static_cast<uint32_t>(ntp & 0x0000'0000'FFFF'FFFF);
+        m_timepoint = static_cast<uint32_t>(ntp & 0xffff'ffffULL);
     }
 
     unix_t to_unix() const
     {
-        uint64_t ts64u = static_cast<uint64_t>(m_era) << 32;
-        ts64u = ts64u + m_timepoint - m_diff_ntp_to_unix;
-        if (ts64u & 0x8000'0000'0000'0000) {
-            // 2262-04-11 23:47:17
-            throw std::runtime_error("avp::Time: overflow unixstamp");
+        using Seconds = std::chrono::seconds;
+        using Duration = unix_t::duration;
+
+        const uint64_t ntp = (static_cast<uint64_t>(m_era) << 32) | m_timepoint;
+        const auto offset = static_cast<uint64_t>(m_diff_ntp_to_unix);
+        const auto max_seconds = std::chrono::floor<Seconds>(Duration::max()).count();
+        const auto min_seconds = std::chrono::ceil<Seconds>(Duration::min()).count();
+
+        // Check the clock range before narrowing or converting seconds to clock ticks.
+        if (ntp > static_cast<uint64_t>(max_seconds) + offset) {
+            throw std::runtime_error("avp::Time: system_clock overflow");
         }
-        std::time_t ts = static_cast<time_t>(ts64u);
-        return std::chrono::system_clock::from_time_t(ts);
+        const int64_t unix_seconds = ntp >= offset
+            ? static_cast<int64_t>(ntp - offset)
+            : -static_cast<int64_t>(offset - ntp);
+        if (unix_seconds < min_seconds) {
+            throw std::runtime_error("avp::Time: system_clock underflow");
+        }
+        return unix_t{std::chrono::duration_cast<Duration>(Seconds{unix_seconds})};
     }
 
     value_type value() const
@@ -84,7 +100,7 @@ public:
     }
 
 private:
-    static constexpr value_type m_diff_ntp_to_unix = static_cast<uint32_t>(70 * 365 + 17) * 86400;
+    static constexpr int64_t m_diff_ntp_to_unix = 2'208'988'800;
 
     value_type m_timepoint;
     uint32_t m_era;
