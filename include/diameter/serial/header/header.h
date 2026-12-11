@@ -37,6 +37,18 @@ template <typename OutputIt,
 // clang-format on
 OutputIt put(OutputIt possition, OutputIt last, const T& value)
 {
+    if (value.version != diameter::message::header::ProtocolVersionV::V01) {
+        throw diameter::serial::InvalidProtocolVersion();
+    }
+
+    if (value.length > 0x00ffffff || value.length < 20 || value.length % 4 != 0) {
+        throw diameter::serial::InvalidMessageLength();
+    }
+
+    if (value.command_code > 0x00ffffff) {
+        throw diameter::serial::InvalidCommandCode();
+    }
+
     auto pos = put(possition, last, value.version);
     pos = put(pos, last, value.length, 3);
     pos = put(pos, last, value.command_flags);
@@ -63,6 +75,13 @@ T get(InputIt& possition, InputIt last)
 
     value.length = get<decltype(value.length)>(possition, last, 3);
     if (value.length < value.size()) {
+        throw diameter::serial::InvalidMessageLength();
+    }
+
+    // The Message Length field is three octets and indicates the length
+    // of the Diameter message including the header fields and the padded
+    // AVPs. Thus, the Message Length field is always a multiple of 4.
+    if (value.length % 4 != 0) {
         throw diameter::serial::InvalidMessageLength();
     }
 

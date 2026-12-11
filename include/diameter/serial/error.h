@@ -37,6 +37,17 @@ public:
     }
 };
 
+class InvalidCommandCode : public Exception
+{
+public:
+    InvalidCommandCode() noexcept = default;
+
+    const char* what() const noexcept override
+    {
+        return "Invalid command code";
+    }
+};
+
 class InvalidAvpLength : public Exception
 {
 public:

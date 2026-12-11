@@ -365,7 +365,7 @@ BOOST_AUTO_TEST_CASE(encode_rejects_length_that_does_not_fit_24_bits)
     auto header = valid_header();
     header.length = 0x01000000;
     std::vector<uint8_t> data(20);
-    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), header), std::exception);
+    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), header), serial::InvalidMessageLength);
 }
 
 BOOST_AUTO_TEST_CASE(encode_rejects_command_code_that_does_not_fit_24_bits)
@@ -373,7 +373,7 @@ BOOST_AUTO_TEST_CASE(encode_rejects_command_code_that_does_not_fit_24_bits)
     auto header = valid_header();
     header.command_code = 0x01000000;
     std::vector<uint8_t> data(20);
-    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), header), std::exception);
+    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), header), serial::InvalidCommandCode);
 }
 
 BOOST_AUTO_TEST_CASE(encode_rejects_invalid_version)
