@@ -83,7 +83,12 @@ public:
         return &m_value;
     }
 
-    value_type* get() const noexcept
+    value_type* get() noexcept
+    {
+        return &m_value;
+    }
+
+    value_type const* get() const noexcept
     {
         return &m_value;
     }
