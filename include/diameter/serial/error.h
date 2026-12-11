@@ -59,7 +59,7 @@ public:
 
     const char* what() const noexcept override
     {
-        return "Invalid avp: No vendor_id in vendor specific avp";
+        return "Invalid avp: No vendor_id in vendor specific avp or use the value of zero (0)";
     }
 };
 

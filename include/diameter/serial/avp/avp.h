@@ -124,6 +124,14 @@ T get(InputIt& possition, InputIt last)
         }
         value.vendor_id = get<diameter::message::avp::VendorId>(possition, last);
         length -= 4;
+
+        // A Vendor-ID value of zero (0) corresponds to the IETF-adopted AVP values,
+        // as managed by IANA. Since the absence of the Vendor-ID field implies that
+        // the AVP in question is not vendor specific, implementations MUST NOT use
+        // the value of zero (0) for the Vendor-ID field.
+        if (value.vendor_id == 0) {
+            throw diameter::serial::InvalidAvpVendorId();
+        }
     }
 
     value.value = get<diameter::message::avp::Value>(possition, last, length);
