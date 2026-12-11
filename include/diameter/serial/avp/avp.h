@@ -87,7 +87,7 @@ OutputIt put(OutputIt possition, OutputIt last, const T& value)
     auto pos = put(possition, last, value.code);
     pos = put(pos, last, value.flags);
 
-    if (value.length() > 0x00ffffff) {
+    if (value.length() > 0x00ffffffU) {
         throw diameter::serial::InvalidAvpLength("Invalid avp length: 24 bit overflow");
     }
     pos = put(pos, last, value.length(), 3);

@@ -41,11 +41,11 @@ OutputIt put(OutputIt possition, OutputIt last, const T& value)
         throw diameter::serial::InvalidProtocolVersion();
     }
 
-    if (value.length > 0x00ffffff || value.length < 20 || value.length % 4 != 0) {
+    if (value.length > 0x00ffffffU || value.length < 20 || value.length % 4 != 0) {
         throw diameter::serial::InvalidMessageLength();
     }
 
-    if (value.command_code > 0x00ffffff) {
+    if (value.command_code > 0x00ffffffU) {
         throw diameter::serial::InvalidCommandCode();
     }
 
