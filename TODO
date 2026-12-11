@@ -1,96 +1,81 @@
 # TODO
 
-Updated on 2026-10-30 based on source review, tests, and build checks. This is
-an implementation backlog, not confirmation of full RFC 6733 compliance.
+Updated on 2026-12-11 against the current source, enabled tests, and build results.
+This is an implementation backlog, not confirmation of full RFC 6733 compliance.
 All paths below are relative to the repository root.
 
 ## Already implemented
 
 - `include/diameter/message/`: Header, Message, and AVP structures, flags,
-  basic and derived value types, Grouped values, size and padding calculation.
-- `include/diameter/serial/`: encoding and decoding through Netpacker,
-  decoded values stored as OctetString with subsequent type conversion;
-  checks for the protocol version and minimum header and AVP lengths.
+  basic and derived value types, Grouped values, size/padding calculation,
+  and const/non-const BasicValue::get() overloads.
+- `include/diameter/serial/`: Netpacker encoding/decoding, raw OctetString
+  storage and typed conversions; protocol version, message length/alignment,
+  24-bit field and AVP Vendor-Id validation. Message decoding is bounded by
+  its declared length, and encoding checks the caller-supplied length before
+  writing. AVP encoding writes zero padding through netpacker::fillbytes().
 - `include/diameter/application/common/`: base command, AVP, and Result-Code
-  constants; builders for CER/CEA, DWR/DWA, and DPR/DPA. There is no general
-  command validator; individual Diameter applications are not implemented yet.
-- `include/diameter/core/io/`: asynchronous TCP accept/connect, message reads
-  using the header and declared length, and a write queue. SCTP and TLS/DTLS
-  are not implemented.
-- `include/diameter/core/peer/peer.h`, `src/core/peer/peer.cpp`: the Peer state
-  table, outgoing and incoming connection handling, election, control messages,
-  and callbacks. The main branches exist but need fixes and tests.
-- `include/diameter/core/manager/manager.h`: object creation from configuration,
-  matching incoming CER messages to configured peers, and control request
-  generation. The public application message exchange API is incomplete.
-- `include/diameter/core/controller/`: waiting for the first CER and tracking
-  outgoing requests with timers. WatchdogController consists mostly of stubs
-  and is not connected to Manager.
-- `include/diameter/log/`: a logging macro contract and an example logger_impl.h.
+  constants; builders for CER/CEA, DWR/DWA, and DPR/DPA. General command
+  validators and individual Diameter applications are still missing.
+- `include/diameter/core/io/`: asynchronous TCP accept/connect, reads using
+  the header and declared length, and a write queue. SCTP and TLS/DTLS are absent.
+- `include/diameter/core/peer/peer.h`, `src/core/peer/peer.cpp`: Peer FSM,
+  outgoing/incoming connections, election, control messages, and callbacks.
+  The main branches exist but require the fixes and integration tests below.
+- `include/diameter/core/manager/manager.h`: configuration-based object creation,
+  incoming CER matching, and control request generation. The public application
+  message exchange API remains incomplete.
+- `include/diameter/core/controller/`: first-CER waiting and outgoing request
+  tracking with timers. WatchdogController remains a stub, not wired to Manager.
+- `include/diameter/log/`: logging macros and an example logger_impl.h.
 
-## Initial review checks (before the unit test expansion)
+## Current verification and coverage limits
 
-- `cmake --build build -j 2` and `ctest --test-dir build --output-on-failure`
-  pass in the existing Debug configuration, including the example builds.
-  The sources contained 64 test cases, 7 of which were empty; the Peer and Manager
-  tests are empty. Passing CTest therefore does not establish that the network
-  core works correctly.
-- Small standalone programs confirmed the following cases:
-  a Message declaring a length of 28 consumes 32 bytes when an AVP extends past
-  its boundary; an AVP with Vendor-Id present and V cleared has size()=16 but
-  encodes to 12 bytes; make_peer_info() accepts a CER missing mandatory AVPs;
-  a cancelled timer from an old request completes a new request with the same
-  IDs with a Timeout error.
-- A clean configuration in `/tmp` with `DIAMETER_HEADER_ONLY=ON`, tests, and
-  examples fails to link: definitions of the Peer tables and make_peer_info()
-  are missing. Boost 1.84 was located using CMAKE_PREFIX_PATH from the existing
-  build configuration.
-- TLS, SCTP, and interoperability with an external Diameter implementation
-  were not tested.
+- `cmake --build build -j 2` succeeds in the existing STATIC Debug configuration,
+  including examples. `ctest --test-dir build --output-on-failure` passes:
+  **204 registered cases, 1,584 passed assertions, no failures or runtime skips**.
+  CTest registers one executable containing these Boost.Test cases.
+- **10 additional test definitions are commented out and are not registered**:
+  8 IPFilterRule regressions and 2 IDNA A-label tests. Their limitations are
+  still present in the implementation. They must not be counted as passing
+  or as runtime-skipped tests. See the table and open tasks below.
+- The Peer and Manager constructor tests remain empty (0 assertions each).
+  The FSM test covers one transition. A passing suite does not establish that
+  the network core or the entire RFC implementation is complete.
+- All 22 Serial Message cases pass, including the strict caller-managed length
+  contract; all 21 Serial Header cases and all 80 Serial AVP/value cases pass.
+  All 14 Time cases pass. The 5 formerly empty Serial cases are implemented.
+- Earlier targeted UBSan runs passed for Time (14 cases, 79 assertions) and
+  Serial Message (22 cases, 236 assertions), with no diagnostics. They do not
+  constitute a current whole-library sanitizer or leak-check result.
+- Current regular-run outputs: `build/tests/unit-test.log` and
+  `build/tests/unit-report.xml`. Targeted sanitizer artifacts:
+  `build/time-ubsan/after.log`, `build/time-ubsan/report.xml`,
+  `build/message-length-contract/ubsan.log`. These generated files are ignored.
+- Header-only linkage, TLS/SCTP, external interoperability, network integration,
+  and coverage/TSan were not revalidated in this documentation update.
+  The header-only definitions in .cpp remain an open build issue.
 
-## Unit test expansion — 2026-10-30
+| Area | Current status and evidence |
+| --- | --- |
+| Message boundaries | Fixed: get(Message) passes a bounded message_end to each AVP decoder; all 9 serial_message_boundaries/decode_* cases pass. |
+| Message length contract | Fixed: the caller updates header.length, e.g. through size(); put(Message) rejects mismatches/24-bit overflow before writing and does not normalize or mutate the input. |
+| Header fields | Fixed: version, minimum/aligned Message Length, and 24-bit write limits; Serial Header cases pass. Semantic flag/command validation is still separate work. |
+| AVP header invariants | Implemented: missing/zero Vendor-Id and inconsistent V/vendor_id are rejected; AVP 24-bit length overflow is rejected. Moving all AVP checks before any header writes remains open. |
+| Padding | Fixed: AVP put() uses netpacker::fillbytes(); dirty-buffer padding and guard-byte checks pass. The installed Netpacker now exports fillbytes(). |
+| Const access | Fixed: BasicValue has both get() overloads; const_get_accessor_preserves_constness passes. |
+| Text IP addresses | Fixed: embedded NUL is rejected for IPv4/IPv6 text; text_address_rejects_embedded_nul_suffix passes. |
+| DiameterURI | Partial: the 65535/65536 boundary and lowercase transport/protocol combinations are checked. atoi(), mixed-case token handling, defaults/getter contract, and IDNA still need work. |
+| IDNA A-labels | Unsupported: the final-label regex still rejects xn--p1ai in both validators; the two regression definitions are commented out. |
+| IPFilterRule | Partial regex implementation; 3 enabled cases pass, while 8 regressions for invalid addresses/masks/ports and missing grammar are commented out. |
+| Time | Fixed: pre-1970 conversions, era-zero lower bound, fractional-second flooring, and system_clock bounds. Documenting the implicit-era window and handling dates outside it remains open. |
 
-- Added 138 executable test cases, including template instantiations, and filled
-  all 5 Serial placeholders. The suite now runs 202 cases: 169 pass and 33 fail
-  with 67 failed assertions. The 2 empty Peer/Manager tests remain outside this
-  Message/Serial-focused change. Production code was not modified.
-- The build succeeds. CTest intentionally returns failure while the exposed
-  defects remain. Regressions are active tests, without expected-failure markers
-  or disabled cases. Existing header fixtures now use Version=1 and valid
-  Request/Proxiable/Retransmitted flags rather than Request+Error.
-- Coverage includes exact wire bytes and iterator positions, every truncated
-  header/frame/output range for small fixtures, AVP padding, Grouped nesting,
-  numeric limits and IEEE values, value conversions, copy/move ownership,
-  derived value validation, and 2036/2104 Time boundaries.
-- Latest local outputs: `build/tests/unit-test.log` (CTest output) and
-  `build/tests/unit-report.xml` (per-case Boost.Test report). These are generated
-  files in the ignored build directory, not repository artifacts.
-- An isolated Serial run under ASan/UBSan executes 118 cases: 102 pass and
-  the same 16 Serial regressions fail, with no sanitizer diagnostics.
-  Leak detection was disabled; this is not a leak-check result.
-
-Reproduce all cases with `ctest --test-dir build --output-on-failure`.
-Run an individual case with, for example:
+Reproduce the enabled suite and an individual case:
 
 ```sh
+ctest --test-dir build --output-on-failure
 build/tests/tests --run_test=serial_message_boundaries/decode_does_not_use_following_frame_to_finish_an_avp --log_level=test_suite
 ```
-
-Failing regression groups and corresponding work items:
-
-| Area | Test suite/cases | Required fix |
-| --- | --- | --- |
-| Message boundaries | `serial_message_boundaries/decode_rejects_*`, `decode_does_not_use_following_frame_to_finish_an_avp` | Reject AVPs/partial headers/padding crossing the declared frame boundary without consuming the next frame. |
-| Cached length | `serial_message_boundaries/encode_does_not_emit_zero_or_stale_message_length`, `encode_detects_length_stale_after_avp_mutation` | Normalize the length or reject the inconsistent Message before sending it. |
-| Header validation | `serial_header_boundaries/decode_rejects_unaligned_message_lengths`, `encode_rejects_*` | Reject invalid versions/lengths and 24-bit field overflow. |
-| AVP invariants | `avp/decode_rejects_zero_vendor_id`, `encode_rejects_zero_vendor_id`, `encode_rejects_vendor_id_without_vendor_flag`, `encode_rejects_avp_length_that_does_not_fit_24_bits` | Validate the optional header and reject length truncation. |
-| Padding | `avp/encode_initializes_all_padding_bytes` | Write zero padding regardless of existing buffer contents. |
-| Const access | `basic_avp_value_tests/const_get_accessor_preserves_constness` | Correct the const get() signature/body; the test inspects the signature so the suite still compiles. |
-| Text addresses | `avp_address/text_address_rejects_embedded_nul_suffix` | Reject IPv4/IPv6 strings with data after an embedded NUL. |
-| IDNA | `avp_diameter_identity/internationalized_names_accept_ascii_a_labels`, `avp_diameter_uri/internationalized_host_accepts_ascii_a_labels` | Accept ASCII A-labels in the final DNS label. |
-| URI validation | `avp_diameter_uri/udp_*`, `port_larger_than_sixteen_bits_is_rejected` | Reject UDP for explicit/default Diameter and out-of-range ports. |
-| Filter grammar | `avp_ip_filter_rule/*` | Validate IPs/masks/ports and support numeric protocol, assigned/negated addresses, port lists, and established options. |
-| Time conversion | `avp_time/pre_unix_epoch_time_can_be_represented` | Support representable pre-1970 Unix timestamps when converting to/from NTP era zero. |
 
 ## P0 — fix before using the network core
 
@@ -116,20 +101,19 @@ Failing regression groups and corresponding work items:
   cancellation at every connection stage.
   File: `include/diameter/core/io/connector.h`.
 
-- [ ] Bound Message decoding by its own declared length, check the remaining
-  space before reading each AVP and subtracting avp.size(), and require exact
-  consumption of the body. Apply the same fix to Grouped parsing, which also
-  subtracts sizes without checking. The current code can consume data from
-  the next message and cause unsigned underflow. Checks: truncated data, an AVP
-  larger than the remaining body, multiple messages in one buffer, and malformed
-  nested Grouped values. Files: `include/diameter/serial/message.h`,
-  `include/diameter/serial/avp/avp.h`.
+- [x] Bound Message decoding by its declared length. get(Message) now computes
+  message_end and supplies it to each AVP decoder; malformed headers, values,
+  or padding cannot consume bytes from the next Message. All 9 boundary decode
+  cases pass. Grouped casts already bound child reads by their raw value end;
+  nested/truncated child, padding, and trailing-fragment cases also pass.
+  Files: `include/diameter/serial/message.h`, `include/diameter/serial/avp/avp.h`.
 
-- [ ] Keep V and the optional Vendor-Id consistent when calculating lengths
-  and serializing: length() uses the presence of vendor_id, whereas put() uses
-  the V flag. Reject both inconsistent combinations before writing. Check
-  Vendor-Id=0 with V=1. Files: `include/diameter/message/avp/avp.h`,
-  `include/diameter/serial/avp/avp.h`.
+- [x] Reject inconsistent V/vendor_id combinations and Vendor-Id=0 in AVP
+  headers. Encoding uses InvalidAvpVendorId for missing/zero Vendor-Id with V=1
+  and InvalidAvpFlags for a supplied Vendor-Id with V=0; decoding rejects zero
+  Vendor-Id. The corresponding active Serial AVP tests pass. Preflight ordering
+  is tracked separately below because AVP checks can still follow header writes.
+  Files: `include/diameter/message/avp/avp.h`, `include/diameter/serial/avp/avp.h`.
 
 - [ ] Protect MessageController against late callbacks from cancelled timers:
   check operation_aborted before modifying the table and bind the handler to
@@ -170,23 +154,43 @@ Failing regression groups and corresponding work items:
 
 ### Message and serial
 
-- [ ] Validate 24-bit fields when writing: Message/AVP lengths and Command-Code,
-  total size overflow, and Message Length alignment to four bytes. Validate
-  lengths before allocating the receive buffer. The header currently checks
-  only the minimum length of 20, and writing three bytes can truncate a value.
-  Files: `message/{message.h,header/*,avp/avp.h}`,
-  `serial/{header/header.h,avp/avp.h}` under include/diameter.
+- [x] Validate protocol version, minimum/aligned Message Length, 24-bit
+  Message/AVP Length and Command-Code when encoding, plus version and
+  minimum/aligned length when decoding a header. Serial Header and AVP overflow
+  cases pass; Message put() also rejects an oversized aggregate before writing.
+  Files: `include/diameter/serial/header/header.h`,
+  `include/diameter/serial/avp/avp.h`, `include/diameter/serial/message.h`.
 
-- [ ] Write zero AVP padding explicitly: skipbytes() only advances the iterator,
-  so the result depends on the previous contents of the caller's buffer.
-  Check: serialization into a buffer prefilled with nonzero bytes.
+- [ ] Review size arithmetic before narrowing: BasicValue::size(), AVP::length(),
+  AVP::size(), and Message::size() still use/cast to 32-bit Length values.
+  The uint64_t accumulator in Message put() does not replace checked arithmetic
+  inside these methods. Add overflow checks and focused arithmetic-limit tests.
+  This is a remaining code-inspection concern, not a reproduced regression.
+  Files: `include/diameter/message/{message.h,avp/avp.h}`.
+
+- [x] Write zero AVP padding with netpacker::fillbytes(). All padding lengths
+  and guard bytes in a prefilled output buffer are checked by active tests.
+  The helper is exported by the installed Netpacker. In the Netpacker repository,
+  14 standalone fill tests were added and passed under UBSan.
   File: `include/diameter/serial/avp/avp.h`.
 
-- [ ] Remove the requirement to call size() before serialization:
-  Message::size() updates header.length, while put(Message) writes it as is.
-  Define a consistent length calculation/validation contract and provide safe
-  default values for Header, AVP, BasicValue, and PeerInfo::vendor_id.
-  Checks: builder -> encode directly, and encoding again after modifying AVPs.
+- [ ] Complete AVP preflight validation before any header bytes are written.
+  put(AVP) currently writes Code/Flags before checking length, then writes Length
+  before checking V/vendor_id. Move those validations before output and add
+  unchanged-buffer tests for invalid AVP length/vendor/flag combinations.
+  File: `include/diameter/serial/avp/avp.h`.
+
+- [x] Enforce the caller-managed Message Length contract. The caller updates
+  header.length before serialization, for example through Message::size() after
+  changing AVPs. put(Message) calculates the padded size in uint64_t and throws
+  InvalidMessageLength on a mismatch or 24-bit overflow before writing; it does
+  not normalize or mutate the input. All 22 Serial Message cases pass, including
+  insertion/removal/value changes, unchanged output/input on failure, and success
+  after size(). The contract is documented in README.
+  Files: `include/diameter/serial/message.h`, `tests/unit/serial/message.cpp`.
+
+- [ ] Provide safe default values for Header, AVP, BasicValue, and
+  PeerInfo::vendor_id. Keep length validation separate from default initialization.
 
 - [ ] Validate header semantics and command/AVP flags, including R/E/T/P
   combinations, reserved bit handling on receive and send, and command/application
@@ -355,41 +359,58 @@ Failing regression groups and corresponding work items:
 
 ### AVP values
 
-- [ ] Improve DiameterURI: safe port range parsing instead of atoi(), invalid
-  transport/protocol combinations, case handling, aaa/aaas defaults, and clearly
-  defined getter state before/after validate(). Improve shared DiameterIdentity
-  validation and define where it is required on receipt. Active tests now expose
-  acceptance of port 65536 and UDP for explicit/default Diameter.
+- [x] Implement the basic DiameterURI port bound and transport/protocol checks.
+  Port 65535 is accepted and 65536 rejected; explicit/default Diameter over UDP
+  is rejected. Tests also cover selected invalid protocol/transport combinations.
+  File: `include/diameter/message/avp/value/diameter_uri.h`.
+
+- [ ] Complete DiameterURI parsing: replace atoi() with checked numeric parsing,
+  handle mixed-case tokens consistently, define defaults/getter state, and
+  validate the supported transport/protocol matrix. The regex is case-insensitive
+  while comparisons with tcp/sctp/udp and protocol names are case-sensitive;
+  add positive mixed-case cases, not only rejection of uppercase UDP/Diameter.
+  Align common FQDN validation with DiameterIdentity. IDNA remains separate below.
   Files: `include/diameter/message/avp/value/{diameter_uri,diameter_identity}.h`.
 
-- [ ] Accept valid IDNA ASCII A-labels throughout DiameterIdentity and DiameterURI,
-  including a final label such as xn--p1ai. Both validators currently reject it
-  because their final-label regex allows only letters. Retain rejection of
-  raw non-ASCII identities. Regression tests are listed above.
-  Files: `include/diameter/message/avp/value/{diameter_identity,diameter_uri}.h`.
+- [ ] Add currently unsupported IDNA ASCII A-label support to DiameterIdentity
+  and DiameterURI, including a final label such as xn--p1ai. Both final-label
+  regexes still allow only letters. The two internationalized_* regression
+  definitions are commented out as "Not supported" and are not passing coverage;
+  restore them when implementing the feature. Retain rejection of raw non-ASCII
+  identities. Files: `include/diameter/message/avp/value/{diameter_identity,diameter_uri}.h`.
 
-- [ ] Reject embedded NUL characters in textual IPv4/IPv6 Address construction.
-  inet_pton() currently sees only the prefix, so a std::string containing
-  "127.0.0.1\0invalid" is accepted. Validate the complete input string;
-  preserve support for zero octets in binary Address/OctetString payloads.
+- [x] Reject embedded NUL characters in textual IPv4/IPv6 Address construction
+  before inet_pton(). text_address_rejects_embedded_nul_suffix passes, and binary
+  Address/OctetString zero-byte support remains covered.
   File: `include/diameter/message/avp/value/address.h`.
 
-- [ ] Replace partial IPFilterRule regex validation with parsing of the supported
-  grammar: numeric protocol, addresses and masks, port ranges/lists, negation,
-  and options; preserve all parsed fields. Currently, invalid IPs/masks are
-  accepted, valid forms are unsupported, and ports are not extracted.
-  File: `include/diameter/message/avp/value/ip_filter_rule.h`.
+- [x] Provide const/non-const BasicValue::get() overloads. Const access now
+  returns const value_type*, and const_get_accessor_preserves_constness passes.
+  File: `include/diameter/message/avp/avp.h`.
 
-- [ ] Validate derived AVP lengths/formats during semantic parsing:
-  IPv4/IPv6 Address, UTF8String, Enumerated, and Time. For Time, add wire
-  roundtrip checks at the 2036 boundary and around 2104: existing future-date
-  tests mostly check an object with a retained era rather than reconstructing
-  it from four bytes. New tests cover inferred 2036 rollover and explicit-era
-  2104 conversion; implicit reconstruction at the half-era boundary still needs
-  a documented policy. Fix rejection of representable pre-1970 timestamps in
-  TimeBase's Unix/NTP conversions, now covered by an active failing test.
-  Files: `message/avp/value/*`, `serial/avp/avp.h` under
-  include/diameter.
+- [x] Correct TimeBase Unix/NTP conversions: representable pre-1970 values,
+  rejection before NTP era zero, flooring of fractional seconds, and range checks
+  before conversion to system_clock ticks. All 14 Time cases pass; the targeted
+  UBSan run has 79 passed assertions. The former TimeBase(0, 3).to_unix() signed
+  multiplication overflow is now rejected before conversion.
+  File: `include/diameter/message/avp/value/time.h`.
+
+- [ ] Replace partial IPFilterRule regex validation with parsing of the supported
+  grammar: numeric protocol, addresses/masks, port ranges/lists, negation, assigned,
+  and options; preserve parsed fields. Invalid IPs/masks/ports are still accepted,
+  and valid grammar forms remain unsupported. The 8 regression definitions
+  covering these limitations are commented out; only 3 simpler cases execute.
+  Restore the 8 regressions together with the parser work.
+  Files: `include/diameter/message/avp/value/ip_filter_rule.h`,
+  `tests/unit/avp_value/ip_filter_rule.cpp`.
+
+- [ ] Complete semantic validation of derived AVPs at a defined application
+  boundary: IPv4/IPv6 Address, UTF8String, Enumerated, and Time. Raw OctetString
+  decoding/conversion alone does not provide application-specific validation.
+  For Time, document implicit-era selection beyond the half-era boundary and
+  add wire reconstruction tests there; explicit-era 2104 and inferred 2036
+  cases already pass. Arithmetic/clock range fixes are completed above.
+  Files: `message/avp/value/*`, `serial/avp/avp.h` under include/diameter.
 
 ## P2 — new features and responsibility boundaries
 
@@ -457,20 +478,29 @@ Failing regression groups and corresponding work items:
   from a single transition check to the scenarios above. Add the currently
   missing controller tests, using controllable timers without long sleeps.
 
+- [ ] Restore the 10 commented regression definitions when the corresponding
+  features are implemented: 8 in tests/unit/avp_value/ip_filter_rule.cpp,
+  internationalized_names_accept_ascii_a_labels in diameter_identity.cpp, and
+  internationalized_host_accepts_ascii_a_labels in diameter_uri.cpp. Keep their
+  disabled status visible until then; they are absent from runtime test counts.
+
 - [ ] Add loopback integration tests: two Manager instances, simultaneous
   connection attempts, CER/CEA, application request/answer, watchdog, DPR/DPA,
   reconnect, reconfiguration, and shutdown. Check fragmented TCP input and
   consecutive messages, a multithreaded io_context, and closure during a write.
 
-- [ ] Add negative tests and fuzzing for Message/AVP/Grouped, ASan/UBSan,
-  and TSan for supported I/O scenarios. Retain regression tests for the four
-  reproduced defects and identified handshake errors. Add STATIC/header-only
-  builds and tests to CI, and measure core coverage.
+- [ ] Extend the existing negative tests and targeted sanitizer checks with
+  fuzzing for Message/AVP/Grouped, full-library ASan/UBSan, and TSan for supported
+  I/O scenarios. Keep completed Serial regressions active and add missing core
+  regressions, especially cancelled timers and handshake failures. Add
+  STATIC/header-only builds and tests to CI, and measure core coverage.
 
-- [ ] Check public header independence from include order and the correctness
-  of rarely used APIs. For example, BasicValue::get() const returns a non-const
-  pointer; some headers obtain standard types only through transitive includes.
-  File: `include/diameter/message/avp/avp.h`.
+- [ ] Check public header independence from include order and rarely used APIs.
+  BasicValue::get() constness is fixed. Other transitive include dependencies
+  remain: for example, DiameterURI uses vector/istringstream without including
+  vector/sstream directly. Compile public headers independently and add missing
+  direct includes. Files: `include/diameter/message/avp/value/diameter_uri.h`,
+  `include/diameter/`.
 
 - [ ] Define how to provide a custom logger_impl.h for STATIC and header-only
   builds. include/diameter/log/logger_impl.h currently contains a std::cout
@@ -484,12 +514,12 @@ Failing regression groups and corresponding work items:
   only after determining their intended purpose; update docs diagrams to match
   the resulting API.
 
-- [ ] Update README and examples: a minimal two-node exchange without
-  developer-specific addresses, sending/receiving through callbacks, errors
-  and timeouts, configuration and its limitations, threading/ownership,
+- [ ] Complete README/examples beyond the now-documented caller-managed length
+  contract: a minimal two-node exchange without developer-specific addresses,
+  callbacks, errors/timeouts, configuration limitations, threading/ownership,
   graceful shutdown, and custom logging. Clarify that docs/configuration.yml
-  is a format draft; the library has no YAML loader yet. Decide whether a loader
-  belongs here or whether the calling application should populate Config.
+  is a format draft and that no YAML loader exists; decide whether loading
+  belongs in the library or in the calling application.
 
 - [ ] Check interoperability with an independent Diameter implementation and
   create a mapping of RFC requirement -> implementation/owner -> test -> limitation.

@@ -12,6 +12,13 @@ $ git clone https://github.com/VolkDS/netpacker externals/netpacker
 
 ## Examples
 
+Before serializing a Message, the caller must update `header.length` to match
+its current contents. For example, `Message::size()` recalculates and stores
+the length; call it again after changing the AVPs. `netpacker::put()` validates
+the supplied length without changing the Message. A length mismatch or a total
+size exceeding the 24-bit field causes `diameter::serial::InvalidMessageLength`
+before any bytes are written.
+
 Encode the Message
 ```c++
     #include <diameter/diameter.h>
