@@ -68,7 +68,8 @@ public:
     {
         if (m_address_family == AddressFamilyV::IPv4) {
             struct in_addr ipv4_bin;
-            if (inet_pton(AF_INET, m_address_string.c_str(), &ipv4_bin) < 1) {
+            if (m_address_string.find('\0') != address_string_type::npos
+                || inet_pton(AF_INET, m_address_string.c_str(), &ipv4_bin) < 1) {
                 throw std::runtime_error("avp::Address: incorrect IPv4");
             }
             m_value.resize(sizeof(in_addr));
@@ -76,7 +77,8 @@ public:
         }
         else if (m_address_family == AddressFamilyV::IPv6) {
             struct in6_addr ipv6_bin;
-            if (inet_pton(AF_INET6, m_address_string.c_str(), &ipv6_bin) < 1) {
+            if (m_address_string.find('\0') != address_string_type::npos
+                || inet_pton(AF_INET6, m_address_string.c_str(), &ipv6_bin) < 1) {
                 throw std::runtime_error("avp::Address: incorrect IPv6");
             }
             m_value.resize(sizeof(in6_addr));
