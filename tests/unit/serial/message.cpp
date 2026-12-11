@@ -231,21 +231,16 @@ Message one_avp_message()
         {avp::AVP{1, avp::Flags{}, std::nullopt, avp::OctetString{}}}};
 }
 
-void check_encoded_length_is_consistent_or_rejected(Message msg)
+void check_invalid_length_is_rejected(const Message& msg)
 {
-    // Either rejection or normalization is acceptable for a stale cached length.
-    const auto expected_length = static_cast<uint32_t>(20 + msg.avps.front().size());
-    std::vector<uint8_t> data(expected_length, 0xa5);
-    try {
-        const auto end = netpacker::put(data.begin(), data.end(), msg);
-        const uint32_t encoded_length = (static_cast<uint32_t>(data[1]) << 16)
-            | (static_cast<uint32_t>(data[2]) << 8) | data[3];
-        BOOST_CHECK_EQUAL(encoded_length, expected_length);
-        BOOST_CHECK(end == data.end());
-    }
-    catch (const diameter::serial::Exception&) {
-        // A domain error prevents an inconsistent frame from being sent.
-    }
+    std::vector<uint8_t> data(64, 0xa5);
+    const auto original_data = data;
+    const auto original_length = msg.header.length;
+    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), msg),
+        diameter::serial::InvalidMessageLength);
+    BOOST_CHECK_EQUAL_COLLECTIONS(data.begin(), data.end(),
+        original_data.begin(), original_data.end());
+    BOOST_CHECK_EQUAL(msg.header.length, original_length);
 }
 
 } // namespace
@@ -417,7 +412,7 @@ BOOST_AUTO_TEST_CASE(encode_does_not_emit_zero_or_stale_message_length)
         BOOST_TEST_CONTEXT("cached length=" << length) {
             auto msg = one_avp_message();
             msg.header.length = length;
-            check_encoded_length_is_consistent_or_rejected(std::move(msg));
+            check_invalid_length_is_rejected(msg);
         }
     }
 }
@@ -427,7 +422,64 @@ BOOST_AUTO_TEST_CASE(encode_detects_length_stale_after_avp_mutation)
     auto msg = one_avp_message();
     msg.size();
     msg.avps.front().value = avp::Unsigned32{0xdeadbeef};
-    check_encoded_length_is_consistent_or_rejected(std::move(msg));
+    check_invalid_length_is_rejected(msg);
+}
+
+BOOST_AUTO_TEST_CASE(encode_rejects_length_stale_after_avp_insertion)
+{
+    auto msg = one_avp_message();
+    msg.size();
+    msg.avps.push_back(avp::AVP{2, avp::Flags{}, std::nullopt, avp::OctetString{}});
+    check_invalid_length_is_rejected(msg);
+}
+
+BOOST_AUTO_TEST_CASE(encode_rejects_length_stale_after_avp_removal)
+{
+    auto msg = one_avp_message();
+    msg.size();
+    msg.avps.clear();
+    check_invalid_length_is_rejected(msg);
+}
+
+BOOST_AUTO_TEST_CASE(encode_succeeds_after_caller_updates_length)
+{
+    auto msg = one_avp_message();
+    msg.avps.front().value = avp::Unsigned32{0xdeadbeef};
+    const auto size = msg.size();
+    BOOST_REQUIRE_EQUAL(size, 32);
+    const Message& input = msg;
+    std::vector<uint8_t> data(size, 0xa5);
+    const auto end = netpacker::put(data.begin(), data.end(), input);
+    const auto expected = message_bytes(32, {
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0c,
+        0xde, 0xad, 0xbe, 0xef});
+    BOOST_CHECK(end == data.end());
+    BOOST_CHECK_EQUAL_COLLECTIONS(data.begin(), data.end(), expected.begin(), expected.end());
+    BOOST_CHECK_EQUAL(input.header.length, 32);
+    BOOST_CHECK_EQUAL(*std::get<avp::Unsigned32>(input.avps.front().value), 0xdeadbeefU);
+}
+
+BOOST_AUTO_TEST_CASE(encode_checks_declared_length_before_writing_header)
+{
+    auto msg = one_avp_message();
+    msg.header.length = 20;
+    std::vector<uint8_t> data(1, 0xa5);
+    BOOST_CHECK_THROW(netpacker::put(data.begin(), data.end(), msg),
+        diameter::serial::InvalidMessageLength);
+    BOOST_CHECK_EQUAL(data.front(), 0xa5);
+    BOOST_CHECK_EQUAL(msg.header.length, 20);
+}
+
+BOOST_AUTO_TEST_CASE(encode_rejects_total_length_exceeding_24_bits)
+{
+    auto msg = one_avp_message();
+    msg.avps.clear();
+    for (uint32_t code : {1U, 2U}) {
+        msg.avps.push_back(avp::AVP{code, avp::Flags{}, std::nullopt,
+            avp::OctetString(std::vector<uint8_t>(0x00800000U - 8U, 0x42))});
+    }
+    BOOST_REQUIRE_EQUAL(msg.size(), 0x01000014U);
+    check_invalid_length_is_rejected(msg);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
