@@ -129,9 +129,38 @@ public:
             }
         }
 
+        //Port
+        if (m_port > 65535) {
+            return false;
+        }
+
+        //transport & protocol
+        if (m_transport == "udp") {
+            //If absent, the default AAA protocol is Diameter.
+            if (m_protocol == "diameter" || m_protocol == "tacacs+" || !m_protocol.has_value()) {
+                return false;
+            }
+        }
+        else if (m_transport == "sctp") {
+            if (m_protocol == "radius" || m_protocol == "tacacs+") {
+                return false;
+            }
+        }
+        //If absent, the default protocol is assumed to be TCP
+        else if (m_transport == "tcp" || !m_transport.has_value()) {
+            if (m_protocol == "radius") {
+                return false;
+            }
+        }
+        else {
+            return false;
+        }
+
+        //FQDN
         static const std::regex r2(
             R"((?=^.{4,253}$)(^((?!-)[a-zA-Z0-9-]{0,62}[a-zA-Z0-9]\.)+[a-zA-Z]{2,63}$))");
         m_is_validated = std::regex_match(m_fqdn, r2);
+
         return m_is_validated;
     }
 
