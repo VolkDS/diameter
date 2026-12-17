@@ -370,6 +370,11 @@ private:
         // Only one event at one moment
         // If it will be slow...
         std::lock_guard<std::mutex> lock(m_fsm_mutex);
+        return process_fsm_event_locked(event, std::move(ud));
+    }
+
+    bool process_fsm_event_locked(const Events& event, FsmUserDataType&& ud)
+    {
         DIAMETER_LOG_DEBUG("[peer=" << m_name << "] Event " << event << " in state "
                                     << m_fsm.state());
         bool processed = m_fsm.process_event(event, std::forward<FsmUserDataType>(ud));
@@ -382,14 +387,25 @@ private:
     {
         m_connector = std::get<ConnectorPtr>(std::move(ud));
         auto self = shared_from_this();
-        m_connector->set_on_connect_cb([self](const boost::system::error_code& error,
+        std::weak_ptr<io::Connector> weak_connector = m_connector;
+        m_connector->set_on_connect_cb([self, weak_connector](const boost::system::error_code& error,
                                            io::Connector::SocketType&& socket) {
-            if (error) {
-                self->process_fsm_event(Events::I_RCV_CONN_NACK);
+            std::lock_guard<std::mutex> lock(self->m_fsm_mutex);
+
+            auto connector = weak_connector.lock();
+
+            // Ignore callbacks from previous connection attempts.
+            if (!connector || connector != self->m_connector) {
                 return;
             }
+
+            if (error) {
+                self->process_fsm_event_locked(Events::I_RCV_CONN_NACK, nullptr);
+                return;
+            }
+
             auto connection = io::Connection::create(std::move(socket));
-            self->process_fsm_event(Events::I_RCV_CONN_ACK, std::move(connection));
+            self->process_fsm_event_locked(Events::I_RCV_CONN_ACK, std::move(connection));
         });
         m_connector->run();
     }
@@ -559,20 +575,14 @@ private:
         m_responder->send_message(CEA_message);
     }
 
-    // If necessary, the connection is shut down, and any local resources are freed.
-    // Only when States::WAIT_CONN_ACK recv Events::I_RCV_CONN_NACK
-    void cleanup(FsmUserDataType&& /*ud*/)
+    // The transport layer connection is disconnected, either politely or abortively, in response
+    // to an error condition. Local resources are freed.
+    void error(FsmUserDataType&& /*ud*/)
     {
         if (m_connector) {
             m_connector->stop();
             m_connector.reset();
         }
-    }
-
-    // The transport layer connection is disconnected, either politely or abortively, in response
-    // to an error condition. Local resources are freed.
-    void error(FsmUserDataType&& /*ud*/)
-    {
         if (m_initiator) {
             m_initiator->stop();
             m_initiator.reset();

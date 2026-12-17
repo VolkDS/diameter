@@ -63,6 +63,12 @@ public:
         if (m_stopped.exchange(true)) {
             return;
         }
+
+        if (m_socket.is_open()) {
+            m_socket.close();
+        }
+        m_resolver.cancel();
+        m_timer.cancel();
     }
 
     void set_on_connect_cb(OnConnectCb&& handler)
@@ -79,14 +85,15 @@ public:
 
 private:
     Connector(boost::asio::io_context& ioc, const AddrType& dst_address,
-        const AddrType& src_address)
+        const AddrType& src_address, bool auto_reconnect = false)
         : m_socket(ioc),
           m_resolver(ioc),
           m_timer(ioc),
           m_dst_address(dst_address),
           m_src_address(src_address),
           m_running(false),
-          m_stopped(false)
+          m_stopped(false),
+          m_auto_reconnect(auto_reconnect)
     {
     }
 
@@ -121,15 +128,16 @@ private:
         }
 
         if (error) {
-            start_timer();
+            on_connect_failed(error);
             return;
         }
 
         if (iterator == ResolverType::iterator()) {
-            start_timer();
+            on_connect_failed(boost::asio::error::no_data);
             return;
         }
 
+        boost::system::error_code local_socket_err;
         for (auto it = iterator; it != ResolverType::iterator(); ++it) {
             EndpointType endpoint = it->endpoint();
             try {
@@ -144,12 +152,13 @@ private:
             catch (const boost::system::system_error& ex) {
                 DIAMETER_LOG_ERROR("Bind failed for " << endpoint.address().to_string() << ": "
                                                       << ex.what());
+                local_socket_err = ex.code();
                 continue;
             }
         }
 
         // All endpoints failed
-        start_timer();
+        on_connect_failed(local_socket_err);
     }
 
     void start_connect()
@@ -173,18 +182,18 @@ private:
         }
 
         if (error) {
-            start_timer();
+            on_connect_failed(error);
             return;
         }
 
-        async_connect(iterator);
+        async_connect(error, iterator);
     }
 
-    void async_connect(ResolverIterType iterator)
+    void async_connect(const boost::system::error_code& error, ResolverIterType iterator)
     {
         DIAMETER_LOG_DEBUG("async_connect()");
         if (iterator == ResolverType::iterator()) {
-            start_timer();
+            on_connect_failed(error);
             return;
         }
 
@@ -204,19 +213,29 @@ private:
 
         if (error) {
             DIAMETER_LOG_ERROR("on_async_connect(): " << error.message());
-            async_connect(++iterator);
+            async_connect(error, ++iterator);
             return;
         }
 
         call_on_connect_cb(error);
     }
 
-    void start_timer()
+    void on_connect_failed(const boost::system::error_code& error)
     {
         if (m_socket.is_open()) {
             m_socket.close();
         }
 
+        if (m_auto_reconnect) {
+            start_timer();
+        }
+        else {
+            call_on_connect_cb(error);
+        }
+    }
+
+    void start_timer()
+    {
         // TODO: config
         DIAMETER_LOG_DEBUG("start_timer()");
         auto self = shared_from_this();
@@ -263,6 +282,7 @@ private:
     AddrType m_src_address;
     std::atomic_bool m_running;
     std::atomic_bool m_stopped;
+    bool m_auto_reconnect;
 
     std::mutex m_callback_mutex;
     OnConnectCb m_on_connect_cb;
