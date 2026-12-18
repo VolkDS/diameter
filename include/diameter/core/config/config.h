@@ -120,7 +120,7 @@ struct Config
     LocalPeers local_peers;
     Peers peers;
 
-    std::optional<AcceptorConfig> get_acceptor_config(const std::string& name)
+    std::optional<AcceptorConfig> get_acceptor_config(const std::string& name) const
     {
         auto it = acceptors.find(name);
         if (it == acceptors.end()) {
@@ -129,7 +129,7 @@ struct Config
         return it->second;
     }
 
-    std::optional<PeerConfig> get_peer_config(const std::string& name)
+    std::optional<PeerConfig> get_peer_config(const std::string& name) const
     {
         auto it = peers.find(name);
         if (it == peers.end()) {
@@ -138,7 +138,7 @@ struct Config
         return it->second;
     }
 
-    std::optional<LocalPeerConfig> get_local_peer_config(const std::string& name)
+    std::optional<LocalPeerConfig> get_local_peer_config(const std::string& name) const
     {
         auto it = local_peers.find(name);
         if (it == local_peers.end()) {
@@ -147,7 +147,7 @@ struct Config
         return it->second;
     }
 
-    std::optional<LocalPeerConfig> get_local_peer_config_by_peer(const std::string& name)
+    std::optional<LocalPeerConfig> get_local_peer_config_by_peer(const std::string& name) const
     {
         auto it = peers.find(name);
         if (it == peers.end()) {
