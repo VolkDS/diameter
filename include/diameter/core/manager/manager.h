@@ -255,6 +255,9 @@ private:
         if (peer_config.remote_addr.type != config::AddrType::TCP) {
             throw std::runtime_error("Unsupported address type");
         }
+        if (peer_config.use_tls) {
+            throw std::runtime_error("Unsupported TLS");
+        }
         auto connector
             = io::Connector::create(m_ioc, peer_config.remote_addr, peer_config.local_addr);
 
