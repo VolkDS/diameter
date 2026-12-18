@@ -106,27 +106,6 @@ public:
             }
         }
 
-        for (auto it = m_connectors.begin(); it != m_connectors.end();) {
-            auto peer_name = it->first;
-            auto connector = it->second;
-
-            auto peer_it = m_config.peers.find(peer_name);
-            auto is_removed = (peer_it == m_config.peers.end());
-
-            if (is_removed) {
-                it = m_connectors.erase(it);
-                connector->stop();
-            }
-            else if (peer_it->second.role != peer::IPeer::Role::INITIATOR) {
-                it = m_connectors.erase(it);
-                connector->stop();
-            }
-            else {
-                // TODO: Need configure connector
-                ++it;
-            }
-        }
-
         for (auto it = m_peers.begin(); it != m_peers.end();) {
             auto peer_name = it->first;
             auto peer = it->second;
@@ -673,7 +652,6 @@ private:
     config::Config m_config;
     PeerMap m_peers;
     AcceptorMap m_acceptors;
-    ConnectorMap m_connectors;
 
     IdsGenerator m_ids_generator;
 
