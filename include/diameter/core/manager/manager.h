@@ -15,6 +15,7 @@
 #include <diameter/core/config/config.h>
 #include <diameter/core/controller/incoming_controller.h>
 #include <diameter/core/controller/message_controller.h>
+#include <diameter/core/controller/reconnect_controller.h>
 #include <diameter/core/controller/watchdog_controller.h>
 #include <diameter/core/error.h>
 #include <diameter/core/ids_generator.h>
@@ -56,13 +57,17 @@ public:
     Manager(boost::asio::io_context& ioc)
         : m_ioc(ioc),
           m_incoming_controller(ioc),
-          m_message_controller(ioc)
+          m_message_controller(ioc),
+          m_reconnect_controller(ioc)
     {
         m_incoming_controller.set_on_remote_connection_CER_cb([this](auto&&... args) {
             return this->on_remote_connection_CER_handler(std::forward<decltype(args)>(args)...);
         });
         m_message_controller.set_on_request_timeout_cb([this](auto&&... args) {
             return this->on_request_timeout_handler(std::forward<decltype(args)>(args)...);
+        });
+        m_reconnect_controller.set_on_reconnect_cb([this](auto&&... args) {
+            return this->on_reconnect_handler(std::forward<decltype(args)>(args)...);
         });
     }
 
@@ -241,13 +246,19 @@ private:
         });
 
         if (peer_config.role == peer::IPeer::Role::INITIATOR) {
-            if (peer_config.remote_addr.type != config::AddrType::TCP) {
-                throw std::runtime_error("Unsupported address type");
-            }
-            auto connector
-                = io::Connector::create(m_ioc, peer_config.remote_addr, peer_config.local_addr);
-            peer->start(connector);
+            start_peer_connection(peer, peer_config);
         }
+    }
+
+    void start_peer_connection(const PeerPtr& peer, const config::PeerConfig& peer_config)
+    {
+        if (peer_config.remote_addr.type != config::AddrType::TCP) {
+            throw std::runtime_error("Unsupported address type");
+        }
+        auto connector
+            = io::Connector::create(m_ioc, peer_config.remote_addr, peer_config.local_addr);
+
+        peer->start(connector);
     }
 
     void on_accept_handler(const std::string& acceptor_name, const boost::system::error_code& error,
@@ -356,6 +367,26 @@ private:
         peer_ptr->timeout();
     }
 
+    void on_reconnect_handler(const std::string& peer_name)
+    {
+        std::shared_lock lock(m_mutex);
+        auto it = m_peers.find(peer_name);
+        if (it == m_peers.end()) {
+            return;
+        }
+        auto& peer = it->second;
+
+        auto it_conf = m_config.peers.find(peer_name);
+        if (it_conf == m_config.peers.end()) {
+            return;
+        }
+        auto& peer_config = it_conf->second;
+
+        if (peer_config.role == peer::IPeer::Role::INITIATOR) {
+            start_peer_connection(peer, peer_config);
+        }
+    }
+
     void on_recv_message_handler(peer::Peer::SelfWPtr peer_wptr,
         peer::Peer::MessagePtr&& /*message*/)
     {
@@ -366,23 +397,39 @@ private:
 
     void on_open_state_handler(peer::Peer::SelfWPtr peer_wptr)
     {
-        auto peer_ptr = peer_wptr.lock();
-        if (!peer_ptr)
-            return;
+        boost::asio::post(m_ioc, [this, peer_wptr]() mutable {
+            auto peer_ptr = peer_wptr.lock();
+            if (!peer_ptr)
+                return;
 
-        DIAMETER_LOG_DEBUG("[peer=" << peer_ptr->name() << "] OPEN");
-        // TODO: Run DWR timer
+            DIAMETER_LOG_DEBUG("[peer=" << peer_ptr->name() << "] OPEN");
+            m_reconnect_controller.cancel(peer_ptr->name());
+            // TODO: Run DWR timer
+        });
     }
 
     void on_closed_state_handler(peer::Peer::SelfWPtr peer_wptr)
     {
-        auto peer_ptr = peer_wptr.lock();
-        if (!peer_ptr)
-            return;
+        boost::asio::post(m_ioc, [this, peer_wptr]() mutable {
+            auto peer_ptr = peer_wptr.lock();
+            if (!peer_ptr)
+                return;
 
-        DIAMETER_LOG_DEBUG("[peer=" << peer_ptr->name() << "] CLOSED");
-        m_message_controller.handle_peer_disconnect(peer_ptr->name());
-        // TODO: Run reconnect timer
+            DIAMETER_LOG_DEBUG("[peer=" << peer_ptr->name() << "] CLOSED");
+            m_message_controller.handle_peer_disconnect(peer_ptr->name());
+
+            std::shared_lock lock(m_mutex);
+            auto peer_config_opt = m_config.get_peer_config(peer_ptr->name());
+            lock.unlock();
+
+            if (!peer_config_opt.has_value())
+                return;
+
+            auto& peer_config = peer_config_opt.value();
+            if (peer_config.role == peer::IPeer::Role::INITIATOR) {
+                m_reconnect_controller.schedule(peer_ptr->name(), peer_config.reconnect_timeout);
+            }
+        });
     }
 
     void on_win_election_handler(peer::Peer::SelfWPtr peer_wptr)
@@ -628,6 +675,7 @@ private:
 
     controller::IncomingController m_incoming_controller;
     controller::MessageController m_message_controller;
+    controller::ReconnectController m_reconnect_controller;
 
     std::shared_mutex m_mutex;
 
