@@ -6,6 +6,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 
@@ -153,6 +154,25 @@ struct Config
             return std::nullopt;
         }
         return get_local_peer_config(it->second.local_peer_name);
+    }
+
+    void validate() const
+    {
+        for (const auto& [name, peer_config] : peers) {
+            if (local_peers.find(peer_config.local_peer_name) == local_peers.end()) {
+                throw std::invalid_argument(
+                    "Peer '" + name + "' references unknown local peer '"
+                    + peer_config.local_peer_name + "'");
+            }
+        }
+
+        for (const auto& [name, acceptor_config] : acceptors) {
+            if (local_peers.find(acceptor_config.local_peer_name) == local_peers.end()) {
+                throw std::invalid_argument(
+                    "Acceptor '" + name + "' references unknown local peer '"
+                    + acceptor_config.local_peer_name + "'");
+            }
+        }
     }
 };
 

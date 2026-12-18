@@ -78,6 +78,8 @@ public:
 
     void configure(config::Config&& conf)
     {
+        conf.validate();
+
         std::unique_lock lock(m_mutex);
         m_config = std::move(conf);
 
@@ -108,7 +110,6 @@ public:
             auto peer_name = it->first;
             auto connector = it->second;
 
-            // Try to find peer in config with connector name
             auto peer_it = m_config.peers.find(peer_name);
             auto is_removed = (peer_it == m_config.peers.end());
 
@@ -148,7 +149,7 @@ public:
 
             if (m_peers.find(peer_name) == m_peers.end()) {
                 auto& local_peer_conf = m_config.local_peers.at(
-                    peer_config.local_peer_name); // TODO: need validate it early
+                    peer_config.local_peer_name);
                 create_peer(peer_name, local_peer_conf, peer_config);
             }
         }
